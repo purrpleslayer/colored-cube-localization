@@ -104,3 +104,30 @@ def find_color_regions(mask, min_area=20):
         })
 
     return regions
+
+def detect_colored_cubes(bgr_image):
+    # Convert the input image from BGR to HSV.
+    hsv_image = cv2.cvtColor(
+        bgr_image,
+        cv2.COLOR_BGR2HSV
+    )
+
+    detections = []
+
+    # Precess each target color cube.
+    for color in HSV_RANGES:
+        mask = create_color_mask(hsv_image, color)
+        cleaned_mask = clean_mask(mask)
+
+        regions = find_color_regions(cleaned_mask)
+
+        # Add the detected colour to each region.
+        for region in regions:
+            detections.append({
+                "color": color,
+                "bbox": region["bbox"],
+                "center": region["center"],
+                "area": region["area"]
+            })
+            
+    return detections
