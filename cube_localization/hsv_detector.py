@@ -129,5 +129,46 @@ def detect_colored_cubes(bgr_image):
                 "center": region["center"],
                 "area": region["area"]
             })
-            
+
     return detections
+
+def draw_detections(bgr_image, detections):
+    # Make a copy of the original image.
+    output_image = bgr_image.copy()
+
+    for detection in detections:
+        color = detection["color"]
+        x, y, w, h = detection["bbox"]
+        center_x, center_y = detection["center"]
+
+        # Get the drawing colour for this detection.
+        draw_color = DRAW_COLORS[color]
+
+        # Draw the bounding box.
+        cv2.rectangle(
+            output_image,
+            (x,y),
+            (x + w, y + h),
+            draw_color,
+            2
+        )
+
+        # Label the detected colour.
+        cv2.putText(
+            output_image,
+            color,
+            (x, max(y - 10, 15)),
+            cv2.FRONT_HERSHEY_SIMPLEX,
+            0.6,
+            2
+        )
+
+        # Mark the center of the detected region.
+        cv2.circle(
+            output_image,
+            (center_x, center_y),
+            draw_color,
+            -1
+        )
+
+    return output_image
