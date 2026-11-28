@@ -158,8 +158,9 @@ def draw_detections(bgr_image, detections):
             output_image,
             color,
             (x, max(y - 10, 15)),
-            cv2.FRONT_HERSHEY_SIMPLEX,
+            cv2.FONT_HERSHEY_SIMPLEX,
             0.6,
+            draw_color,
             2
         )
 
@@ -167,6 +168,7 @@ def draw_detections(bgr_image, detections):
         cv2.circle(
             output_image,
             (center_x, center_y),
+            4,
             draw_color,
             -1
         )
