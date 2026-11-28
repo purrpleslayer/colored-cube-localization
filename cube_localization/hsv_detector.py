@@ -74,13 +74,33 @@ def clean_mask(mask):
     return cleaned_mask
 
 def find_color_regions(mask, min_area=20):
-    # TODO: Find contours in the cleaned binary mask.
-    # TODO: Filter out regions smaller than the minimum area.
-    # TODO: Calculate bounding boxes and center coordinates.
-    # TODO: Return the detected regions
+    # Find contours in the cleaned binary mask.
+    contours, _ = cv2.findContours(
+        mask,
+        cv2.RETR_EXTERNAL,
+        cv2.CHAIN_APPROX_SIMPLE
+    )
 
-    pass
+    regions = []
 
+    for contour in contours:
+        area = cv2.contourArea(contour)
 
-# TODO: Combine color masking, cleanup, and contour detection
-# into a function that returns labeled cube candidates.
+        # Ignore regions smaller than min_area.
+        if area < min_area:
+            continue
+
+        # Calculate the bounding box.
+        x, y, w, h = cv2.boundingRect(contour)
+
+        # Calculate the centre of the bounding box.
+        center_x = x + w // 2
+        center_y = y + h // 2
+
+        regions.append({
+            "bbox": (x, y, w, h),
+            "center": (center_x, center_y),
+            "area": area
+        })
+
+    return regions
