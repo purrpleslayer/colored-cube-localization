@@ -4,6 +4,8 @@ from rclpy.node import Node
 from rclpy.qos import qos_profile_sensor_data
 from sensor_msgs.msg import Image, CompressedImage
 from cv_bridge import CvBridge
+from message_filters import Subscriber, ApproximateTimeSynchronizer
+from cube_localization.localization import estimate_depth
 
 from cube_localization.hsv_detector import (
     detect_colored_cubes,
@@ -23,17 +25,38 @@ class CubeNode(Node):
             "/zed/zed_node/rgb/color/rect/image"
         )
 
+        self.declare_parameter(
+            "depth_topic",
+            "/zed/zed_node/depth/depth_registered"
+        )
+
         self.declare_parameter("min_area", 50)
 
         rgb_topic = self.get_parameter("rgb_topic").value
 
-        # Subscribe to ZED RGB stream.
-        self.image_sub = self.create_subscription(
+        depth_topic = self.get_parameter("depth_topic").value
+
+        self.rgb_sub = Subscriber(
+            self,
             Image,
             rgb_topic,
-            self.image_callback,
-            qos_profile_sensor_data
+            qos_profile=qos_profile_sensor_data
         )
+
+        self.depth_sub = Subscriber(
+            self,
+            Image,
+            depth_topic,
+            qos_profile=qos_profile_sensor_data
+        )
+
+        self.synchronizer = ApproximateTimeSynchronizer(
+            [self.rgb_sub, self.depth_sub],
+            queue_size=10,
+            slop=0.02
+        )
+
+        self.synchronizer.registerCallback(self.image_callback)
 
         # Publish annotated images for local visualisation.
         self.image_pub = self.create_publisher(
@@ -49,15 +72,25 @@ class CubeNode(Node):
         )
 
         self.get_logger().info("Cube detection node started")
-        self.get_logger().info(f"Subscribed to {rgb_topic}")
+        self.get_logger().info(f"Subscribed to RGB: {rgb_topic}")
+        self.get_logger().info(f"Subscribed to depth: {depth_topic}")
 
-    def image_callback(self, msg):
 
+    def image_callback(self, rgb_msg, depth_msg):
         # Convert the ROS image to OpenCV BGR format.
         bgr_image = self.bridge.imgmsg_to_cv2(
-            msg,
+            rgb_msg,
             desired_encoding="bgr8"
         )
+
+        depth_image = self.bridge.imgmsg_to_cv2(
+            depth_msg, 
+            desired_encoding="32FC1"
+        )
+
+        if bgr_image.shape[:2] != depth_image.shape:
+            self.get_logger().warning("RGB and depth dimensions differ")
+            return
 
         min_area = self.get_parameter("min_area").value
 
@@ -66,6 +99,12 @@ class CubeNode(Node):
             bgr_image,
             min_area=min_area
         )
+
+        for detection in detections:
+            detection["depth"] = estimate_depth(
+                depth_image,
+                detection["contour"]
+            )
 
         # Draw bounding boxes and colour labels.
         output_image = draw_detections(
@@ -79,7 +118,7 @@ class CubeNode(Node):
             encoding="bgr8"
         )
 
-        output_msg.header = msg.header
+        output_msg.header = rgb_msg.header
         self.image_pub.publish(output_msg)
 
         # Publish a compressed JPEG for remote viewing.
@@ -88,7 +127,7 @@ class CubeNode(Node):
             dst_format="jpg"
         )
 
-        compressed_msg.header = msg.header
+        compressed_msg.header = rgb_msg.header
         self.compressed_pub.publish(compressed_msg)
 
 def main(args=None):

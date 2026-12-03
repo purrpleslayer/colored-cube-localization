@@ -222,10 +222,17 @@ def draw_detections(bgr_image, detections):
             2
         )
 
+        # Make the label with colour and estimated depth.
+        label = color
+        depth = detection.get("depth")
+
+        if depth is not None:
+            label += f" {depth * 100:.1f} cm"
+
         # Label the detected colour.
         cv2.putText(
             output_image,
-            color,
+            label,
             (x, max(y - 10, 15)),
             cv2.FONT_HERSHEY_SIMPLEX,
             0.6,
