@@ -8,20 +8,26 @@ import numpy as np
 HSV_RANGES = {
     "red": [
         # Red appears at both ends of the hue scale, so two ranges are needed.
-        ((0, 100, 70), (10, 255, 255)),
-        ((170, 100, 70), (179, 255, 255))
+        ((0, 100, 40), (10, 255, 255)),
+        ((170, 100, 40), (179, 255, 255))
     ],
     "white": [
         # White has low saturation and high brightness, regardless of hue.
         ((0, 0, 180), (179, 60, 255)),
     ],
     "blue": [
-        ((95, 80, 60), (135, 255, 255)),
+        ((95, 80, 30), (135, 255, 255)),
     ],
     "green": [
         ((35, 80, 60), (85, 255, 255)),
     ],
 }
+
+# Additional white range for low-light conditions.
+WHITE_SHADOW_RANGE = (
+    (0, 0, 65),
+    (179, 65, 255)
+)
 
 # BGR colours used to draw bounding boxes around detected cubes.
 # Yellow is used for white cubes so the bounding box is easier to see.
@@ -73,7 +79,7 @@ def clean_mask(mask):
 
     return cleaned_mask
 
-def find_color_regions(mask, min_area=20):
+def find_color_regions(mask, min_area=500):
     # Find contours in the cleaned binary mask.
     contours, _ = cv2.findContours(
         mask,
@@ -83,15 +89,27 @@ def find_color_regions(mask, min_area=20):
 
     regions = []
 
+    max_area = mask.shape[0] * mask.shape[1] * 0.1
+
     for contour in contours:
         area = cv2.contourArea(contour)
 
-        # Ignore regions smaller than min_area.
-        if area < min_area:
+        # Reject excessively small or large regions.
+        if area < min_area or area > max_area:
             continue
 
         # Calculate the bounding box.
         x, y, w, h = cv2.boundingRect(contour)
+
+        aspect_ratio = w / h
+
+        if not 0.5 <= aspect_ratio <= 2.0:
+            continue
+
+        extent = area / (w * h)
+
+        if extent < 0.5:
+            continue
 
         # Calculate the centre of the bounding box.
         center_x = x + w // 2
@@ -100,12 +118,31 @@ def find_color_regions(mask, min_area=20):
         regions.append({
             "bbox": (x, y, w, h),
             "center": (center_x, center_y),
-            "area": area
+            "area": area,
+            "contour": contour
         })
 
     return regions
 
-def detect_colored_cubes(bgr_image):
+def calculate_iou(box1, box2):
+    x1, y1, w1, h1 = box1
+    x2, y2, w2, h2 = box2
+
+    left = max(x1, x2)
+    top = max(y1, y2)
+    right = min(x1 + w1, x2 + w2)
+    bottom = min(y1 + h1, y2 + h2)
+
+    intersection = (
+        max(0, right - left) *
+        max(0, bottom - top)
+    )
+
+    union = w1 * h1 + w2 * h2 - intersection
+
+    return intersection / union if union > 0 else 0
+
+def detect_colored_cubes(bgr_image, min_area=500):
     # Convert the input image from BGR to HSV.
     hsv_image = cv2.cvtColor(
         bgr_image,
@@ -114,20 +151,52 @@ def detect_colored_cubes(bgr_image):
 
     detections = []
 
-    # Precess each target color cube.
+    # Process each target color cube.
     for color in HSV_RANGES:
         mask = create_color_mask(hsv_image, color)
         cleaned_mask = clean_mask(mask)
 
-        regions = find_color_regions(cleaned_mask)
+        regions = find_color_regions(cleaned_mask, min_area=min_area)
 
         # Add the detected colour to each region.
         for region in regions:
             detections.append({
                 "color": color,
-                "bbox": region["bbox"],
-                "center": region["center"],
-                "area": region["area"]
+                **region
+            })
+
+    # Additional white detection pass for shadows.
+    lower, upper = WHITE_SHADOW_RANGE
+
+    shadow_mask = cv2.inRange(
+        hsv_image,
+        np.array(lower, dtype=np.uint8),
+        np.array(upper, dtype=np.uint8)
+    )
+
+    shadow_mask = clean_mask(shadow_mask)
+
+    shadow_regions = find_color_regions(
+        shadow_mask,
+        min_area=min_area
+    )
+
+    for region in shadow_regions:
+
+        # Avoid duplicate white detections.
+        duplicate = any(
+            detection["color"] == "white"
+            and calculate_iou(
+                detection["bbox"],
+                region["bbox"]
+            ) > 0.4
+            for detection in detections
+        )
+
+        if not duplicate:
+            detections.append({
+                "color": "white",
+                **region
             })
 
     return detections
